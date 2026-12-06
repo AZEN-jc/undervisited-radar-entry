@@ -15,10 +15,13 @@
 //   * Per game, a logistic model scores the chance of breaking out from
 //     six features: robust recent level, recent growth (log-linear slope
 //     over nonzero days, shrunk toward a prior when only a few days of
-//     history exist), a one-day-spike flag, favorites share, session
-//     length and age. A one-day spike inflates the last days' counts, so
-//     spiked games are scored at their median level with zero growth:
-//     spikes fade within days, steady growers keep growing.
+//     history exist), a genuine one-day-spike flag, favorites share, session
+//     length and age. A one-day spike (peak day over 7x the median day)
+//     inflates the last days' counts, so those games are scored at their
+//     median level with zero growth: spikes fade within days, steady
+//     growers keep growing. A moderate peak/median ratio of 4-7 is what
+//     steady accelerating growth looks like over 14 days, so it is not
+//     treated as a spike.
 //   * The snapshot's week kind is read from the platform drift: the
 //     log-linear slope of total daily visits (all games) and of the
 //     established games (visits >= 25,000). A week drifting down with no
@@ -43,9 +46,13 @@ const SD = [1.539835093948693, 0.05262851728268542, 0.802604264262213, 0.0298469
 const W = [1.418739163641711, 0.8871332312164526, 0.09813145550423022, 0.41356526608424216, 0.1551565600414329, 0.04850921686885146];
 const B = -4.9005851944063;
 
-// Policy, tuned on the same 12 snapshots (dev total 9.04/13, 12 of 13
+// Policy, tuned on the same 12 snapshots (dev total 9.34/13, 12 of 13
 // examples at or above their bar; the one miss is a quiet week whose
 // two breakouts are a near-miss grower and a young lottery ticket).
+const SPIKE = 7; // max-day / median-day ratio above this: a genuine
+// one-day explosion. A ratio of 4-7 is what steady multi-day growth
+// looks like over a 14-day window, and those games break out at ~20%
+// in the practice data, while ratios above 8 never broke out (0/215).
 const GATE_ALL = 0.01; // all-games slope below this: no-breakout week
 const GATE_BAND = 0.016; // ... or below this with established games falling
 const VIRAL_EST = 0.018; // established-games slope above this: viral week
@@ -128,9 +135,14 @@ function breakoutScore(g: Game): { p: number; nnz: number } {
   const spike = medNz > 0 ? Math.max(...d, 0) / medNz : 0;
   let level: number;
   let slope: number;
-  if (spike > 4) {
-    // One-day spike: the last days are inflated and fade within days.
-    // Score the game at its median recent level with no growth.
+  if (spike > SPIKE) {
+    // Genuine one-day explosion: the peak day is more than 7x the
+    // game's typical day, so the last days are inflated and fade
+    // within days. Score the game at its median recent level with no
+    // growth. (Moderate ratios of 4-7 are NOT treated this way: over a
+    // 14-day window that is what steady accelerating growth looks
+    // like — those games broke out at ~20% in the practice data —
+    // so they keep their level and shrunk slope.)
     level = median(d.slice(-5));
     slope = 0;
   } else {
